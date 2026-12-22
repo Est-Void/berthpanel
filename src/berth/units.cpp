@@ -83,6 +83,12 @@ Result<std::string> quote_exec_word(const std::string_view arg) {
       case '%':
         out += "%%";  // systemd specifier escape
         break;
+      case '$':
+        // systemd expands $VAR/${VAR} in ExecStart from the unit environment
+        // (which includes the secrets EnvironmentFile): a literal $ must be
+        // doubled or the argument is silently replaced.
+        out += "$$";
+        break;
       default:
         out += c;
     }

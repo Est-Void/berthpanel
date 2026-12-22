@@ -102,6 +102,7 @@ LIB_SRC := \
 	src/util/gzip.cpp \
 	src/util/subprocess.cpp \
 	src/util/tail.cpp \
+	src/util/random.cpp \
 	src/tui/chrome.cpp \
 	src/tui/ops.cpp \
 	src/tui/text_width.cpp \
@@ -139,6 +140,7 @@ TEST_SRC := \
 	tests/strutil_test.cpp \
 	tests/subprocess_test.cpp \
 	tests/sha256_test.cpp \
+	tests/random_test.cpp \
 	tests/paths_test.cpp \
 	tests/atomic_test.cpp \
 	tests/json_test.cpp \

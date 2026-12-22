@@ -71,6 +71,26 @@ TempOutcome commit_temp(const std::filesystem::path& dest,
     return {TempStatus::kFailed, Error("atomic_write: rename " + tmp + " -> " +
                                        dest.string() + ": " + why)};
   }
+  // The file's own fsync does not make the rename durable: the directory
+  // entry survives a power loss only after the parent directory is synced.
+  const std::filesystem::path dir = dest.parent_path().empty()
+                                        ? std::filesystem::path(".")
+                                        : dest.parent_path();
+  const int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dfd < 0) {
+    const int saved = errno;
+    return {TempStatus::kFailed,
+            Error("atomic_write: open " + dir.string() + ": " +
+                  errno_text(saved))};
+  }
+  const int synced = ::fsync(dfd);
+  const int saved = errno;
+  ::close(dfd);
+  if (synced != 0) {
+    return {TempStatus::kFailed,
+            Error("atomic_write: fsync " + dir.string() + ": " +
+                  errno_text(saved))};
+  }
   return {TempStatus::kWritten, std::nullopt};
 }
 

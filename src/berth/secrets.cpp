@@ -192,6 +192,85 @@ Result<std::filesystem::path> set_environment_value(
   return target;
 }
 
+Result<std::filesystem::path> set_environment_values(
+    const Paths& paths, const std::string& service_name,
+    const std::vector<SecretEntry>& entries) {
+  if (!validate_unit_name(service_name)) {
+    return Error("secrets: invalid service name: '" + service_name + "'");
+  }
+  if (entries.empty()) {
+    return Error("secrets: no keys to write for " + service_name);
+  }
+  std::vector<std::string> quoted;
+  quoted.reserve(entries.size());
+  for (const SecretEntry& entry : entries) {
+    if (!valid_key(entry.first)) {
+      return Error("secrets: invalid environment key: '" + entry.first + "'");
+    }
+    for (std::size_t j = 0; j < quoted.size(); ++j) {
+      if (entries[j].first == entry.first) {
+        return Error("secrets: duplicate environment key: '" + entry.first +
+                     "'");
+      }
+    }
+    Result<std::string> one = quote_env_value(entry.second);
+    if (one.is_err())
+      return std::move(one).error();
+    quoted.push_back(std::move(one).value());
+  }
+  Result<void> dir = ensure_dir(paths.secrets_dir);
+  if (dir.is_err())
+    return std::move(dir).error();
+
+  const std::filesystem::path target =
+      paths.secrets_dir / (service_name + ".env");
+  std::string text;
+  std::error_code ec;
+  if (std::filesystem::exists(target, ec)) {
+    Result<std::string> read = read_file(target);
+    if (read.is_err())
+      return std::move(read).error();
+    text = std::move(read).value();
+  } else if (ec) {
+    return Error("secrets: stat " + target.string() + ": " + ec.message());
+  }
+  // A key that already exists is a loud refusal: these calls GENERATE secrets,
+  // and silently overwriting one would break the running service. Rotation is
+  // set_environment_value's job, not this one.
+  {
+    std::size_t start = 0;
+    while (start <= text.size()) {
+      const std::size_t newline = text.find('\n', start);
+      const std::size_t end =
+          newline == std::string::npos ? text.size() : newline;
+      std::string key;
+      const std::string_view line(text.data() + start, end - start);
+      if (parse_line_key(line, &key)) {
+        for (const SecretEntry& entry : entries) {
+          if (entry.first == key) {
+            return Error("secrets: key '" + key +
+                         "' already exists in the environment file");
+          }
+        }
+      }
+      if (newline == std::string::npos)
+        break;
+      start = newline + 1;
+    }
+  }
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    Result<std::string> updated =
+        replace_or_append_line(std::move(text), entries[i].first, quoted[i]);
+    if (updated.is_err())
+      return std::move(updated).error();
+    text = std::move(updated).value();
+  }
+  Result<void> written = atomic_write(target, text, kPermPrivate);
+  if (written.is_err())
+    return std::move(written).error();
+  return target;
+}
+
 Result<std::vector<std::string>> list_secret_keys(
     const Paths& paths, const std::string& service_name) {
   if (!validate_unit_name(service_name)) {

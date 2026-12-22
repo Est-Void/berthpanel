@@ -30,6 +30,14 @@ using SecretEntry = std::pair<std::string, std::string>;
     const Paths& paths, const std::string& service_name, const std::string& key,
     const std::string& value);
 
+// The batch form of set_environment_values: one read and one atomic write for
+// a list of NEW keys, so a mid-batch failure never leaves a partially
+// generated secrets file behind. A key already present in the file is a loud
+// Err — regenerating an existing secret would break the deployed service.
+[[nodiscard]] Result<std::filesystem::path> set_environment_values(
+    const Paths& paths, const std::string& service_name,
+    const std::vector<SecretEntry>& entries);
+
 // Keys only — never a value — so a caller can render an editor safely.
 [[nodiscard]] Result<std::vector<std::string>> list_secret_keys(
     const Paths& paths, const std::string& service_name);

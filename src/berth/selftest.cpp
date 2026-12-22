@@ -10,7 +10,6 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <random>
 #include <set>
 #include <string>
 #include <system_error>
@@ -25,6 +24,7 @@
 #include "core/state.h"
 #include "util/errno.h"
 #include "util/fs.h"
+#include "util/random.h"
 
 namespace berth {
 
@@ -199,13 +199,7 @@ std::string selftest_unit_name(const std::string_view suffix) {
 }
 
 Result<std::string> selftest_random_suffix() {
-  std::random_device rd;
-  static constexpr char kHex[] = "0123456789abcdef";
-  std::string out;
-  out.reserve(8);
-  for (int i = 0; i < 8; ++i)
-    out.push_back(kHex[static_cast<std::size_t>(rd() & 0xFu)]);
-  return out;
+  return random_hex(4);  // 8 hex chars, CSPRNG-sourced
 }
 
 std::string selftest_http_request(const std::string_view path) {

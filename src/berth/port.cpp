@@ -39,6 +39,9 @@ Result<std::uint16_t> pick_free_port(const std::vector<std::uint16_t>& avoid) {
     const std::uint16_t port = ntohs(assigned.sin_port);
     ::close(fd);
 
+    // TRAP: the port is free only here. Between close(fd) and the unit's
+    // bind, any process can claim it — unfixable without root, accepted.
+    // verify_listening after the start is what keeps the verdict honest.
     // Privileged ports cannot serve a user unit; avoid-listed ones collide.
     if (port < 1024)
       continue;

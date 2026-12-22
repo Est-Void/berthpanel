@@ -64,6 +64,11 @@ TEST(units_exec_word_quoting_is_per_argument) {
   // '%' is a systemd specifier and must be doubled.
   CHECK(quote_exec_word("%i").value() == "\"%%i\"");
 
+  // '$' triggers systemd variable expansion in ExecStart; a literal $ must
+  // survive as $$, or the argument (a password, a URL) is silently replaced.
+  CHECK(quote_exec_word("a$b").value() == "\"a$$b\"");
+  CHECK(quote_exec_word("${SECRET}").value() == "\"$${SECRET}\"");
+
   // Newlines cannot be represented in a unit file.
   CHECK(quote_exec_word("a\nb").is_err());
 }

@@ -74,11 +74,29 @@ Result<std::vector<ResolvedIp>> resolve_system(const std::string& host) {
 }
 
 // getaddrinfo cannot be cancelled: a helper thread detaches on timeout.
+// A detached lookup still holds glibc's resolver state until it finishes,
+// so an unbounded pile of them multiplies the stall instead of timing out.
+std::atomic<int> g_live_resolve_threads{0};
+constexpr int kMaxLiveResolveThreads = 8;
+
 Result<std::vector<ResolvedIp>> resolve_system_bounded(
     const std::string& host, const std::chrono::milliseconds budget,
     const std::atomic<bool>* cancel) {
+  if (g_live_resolve_threads.fetch_add(1, std::memory_order_relaxed) >=
+      kMaxLiveResolveThreads) {
+    g_live_resolve_threads.fetch_sub(1, std::memory_order_relaxed);
+    return Error("resolver: " + std::to_string(kMaxLiveResolveThreads) +
+                 " system lookups already in flight; refusing " + host);
+  }
   std::packaged_task<Result<std::vector<ResolvedIp>>(const std::string&)> task(
-      [](const std::string& h) { return resolve_system(h); });
+      [](const std::string& h) {
+        struct Live {
+          ~Live() {
+            g_live_resolve_threads.fetch_sub(1, std::memory_order_relaxed);
+          }
+        } guard;
+        return resolve_system(h);
+      });
   std::future<Result<std::vector<ResolvedIp>>> future = task.get_future();
   std::thread runner(std::move(task), host);
   const auto t0 = std::chrono::steady_clock::now();

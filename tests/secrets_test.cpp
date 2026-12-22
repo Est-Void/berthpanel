@@ -16,6 +16,7 @@ using berth::list_secret_keys;
 using berth::render_environment_file;
 using berth::SecretEntry;
 using berth::set_environment_value;
+using berth::set_environment_values;
 using berth::write_secrets;
 
 namespace {
@@ -114,6 +115,39 @@ TEST(secrets_set_environment_value_appends_a_new_key) {
       berth::read_file(p.secrets_dir / "berthpanel-memos.env");
   CHECK(body.is_ok());
   CHECK(body.value() == "A=\"one\"\nC=\"three\"\n");
+}
+
+TEST(secrets_set_environment_values_batch_writes_in_one_pass) {
+  const TempDir tmp;
+  const berth::Paths p = test_paths(tmp.path());
+  CHECK(write_secrets(p, "berthpanel-memos", {{"A", "one"}}).is_ok());
+  CHECK(set_environment_values(p, "berthpanel-memos",
+                               {{"B", "two"}, {"C", "three"}, {"A", "kept?"}})
+            .is_err());  // an entry that duplicates an existing file key is a
+                         // caller bug: replace_or_append refuses it loudly
+
+  CHECK(set_environment_values(p, "berthpanel-memos",
+                               {{"B", "two"}, {"C", "three"}})
+            .is_ok());
+  const auto body =
+      berth::read_file(p.secrets_dir / "berthpanel-memos.env");
+  CHECK(body.is_ok());
+  CHECK(body.value() == "A=\"one\"\nB=\"two\"\nC=\"three\"\n");
+  CHECK(std::filesystem::status(p.secrets_dir / "berthpanel-memos.env")
+            .permissions() == berth::kPermPrivate);
+}
+
+TEST(secrets_set_environment_values_rejects_bad_keys_without_writing) {
+  const TempDir tmp;
+  const berth::Paths p = test_paths(tmp.path());
+  CHECK(write_secrets(p, "berthpanel-memos", {{"A", "one"}}).is_ok());
+  CHECK(set_environment_values(p, "berthpanel-memos",
+                               {{"GOOD", "x"}, {"BAD KEY", "y"}})
+            .is_err());
+  const auto body =
+      berth::read_file(p.secrets_dir / "berthpanel-memos.env");
+  CHECK(body.is_ok());
+  CHECK(body.value() == "A=\"one\"\n");  // nothing was written
 }
 
 TEST(secrets_set_environment_value_preserves_comments_and_other_lines) {
