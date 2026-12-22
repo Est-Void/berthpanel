@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <utility>
 
 #include "../util/strutil.h"
@@ -19,10 +20,11 @@ namespace {
 
 // A tasks_max is a positive count. Deliberately not strtol: a trailing
 // character ("20O") must be an Err, not strtol's silent prefix (§11).
-berth::Result<std::uint32_t> parse_tasks_field(const std::string_view field) {
+berth::Result<std::optional<std::uint32_t>> parse_tasks_field(
+    const std::string_view field) {
   const std::string_view typed = berth::trim(field);
   if (typed.empty()) {
-    return berth::Error("tasks_max: empty — a recipe must declare a limit §8");
+    return std::optional<std::uint32_t>{};
   }
   std::uint64_t value = 0;
   for (const char digit : typed) {
@@ -41,7 +43,15 @@ berth::Result<std::uint32_t> parse_tasks_field(const std::string_view field) {
         "tasks_max: 0 is not a limit — a recipe must declare a positive "
         "tasks_max (§8)");
   }
-  return static_cast<std::uint32_t>(value);
+  return std::optional<std::uint32_t>{static_cast<std::uint32_t>(value)};
+}
+
+std::optional<std::string> nonempty(const std::string& field) {
+  const std::string_view trimmed = berth::trim(field);
+  if (trimmed.empty()) {
+    return std::nullopt;
+  }
+  return std::string(trimmed);
 }
 
 }
@@ -154,22 +164,26 @@ EditFields edit_fields_from_recipe(const berth::Recipe& recipe) {
 berth::Result<berth::RecipeEdits> assemble_recipe_edits(
     const EditFields& fields) {
   berth::RecipeEdits edits;
-  edits.start_cmd = fields.start_cmd;
-  edits.bind = fields.bind;
-  edits.health_path = fields.health_path;
-  edits.display_name = fields.display_name;
-  edits.description = fields.description;
-  edits.memory_max = fields.memory_max;
+  edits.start_cmd = nonempty(fields.start_cmd);
+  edits.bind = nonempty(fields.bind);
+  edits.health_path = nonempty(fields.health_path);
+  edits.display_name = nonempty(fields.display_name);
+  edits.description = nonempty(fields.description);
+  edits.memory_max = nonempty(fields.memory_max);
 
   // Reuses the deploy parser verbatim — two port parsers that disagree is the
   // §11 trap.
-  berth::Result<std::uint16_t> port = parse_port_field(fields.port);
-  if (port.is_err()) {
-    return std::move(port).error();
+  const std::string_view port_field = berth::trim(fields.port);
+  if (!port_field.empty()) {
+    berth::Result<std::uint16_t> port = parse_port_field(port_field);
+    if (port.is_err()) {
+      return std::move(port).error();
+    }
+    edits.port = port.value();
   }
-  edits.port = port.value();
 
-  berth::Result<std::uint32_t> tasks = parse_tasks_field(fields.tasks_max);
+  berth::Result<std::optional<std::uint32_t>> tasks =
+      parse_tasks_field(fields.tasks_max);
   if (tasks.is_err()) {
     return std::move(tasks).error();
   }

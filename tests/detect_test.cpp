@@ -195,6 +195,27 @@ TEST(detect_python_pyproject_without_requirements_installs_the_project) {
   CHECK(berth::validate_recipe(draft.value().recipe).is_ok());
 }
 
+TEST(detect_python_name_strips_an_unquoted_trailing_comment) {
+  const TempDir tmp;
+  CHECK(berth::atomic_write(tmp.path() / "requirements.txt", "flask\n").is_ok());
+  CHECK(berth::atomic_write(tmp.path() / "setup.py",
+                            "from setuptools import setup\n"
+                            "setup(\n"
+                            "    name = myapp  # the app name\n"
+                            ")\n")
+            .is_ok());
+  CHECK(berth::ensure_dir(tmp.path() / "myapp").is_ok());
+  CHECK(berth::atomic_write(tmp.path() / "myapp" / "__main__.py", "").is_ok());
+
+  const auto draft = berth::detect_recipe(request_for(tmp.path()));
+  CHECK(draft.is_ok());
+  // The comment must not leak into the env prefix: "myapp  # the app name"
+  // would mint MYAPP___COMMENT_* instead of MYAPP_*.
+  CHECK(draft.value().recipe.start_cmd.find("MYAPP_PORT={port}") !=
+        std::string::npos);
+  CHECK(draft.value().recipe.start_cmd.find("COMMENT") == std::string::npos);
+}
+
 TEST(detect_refuses_an_ambiguous_stack) {
   const TempDir tmp;
   CHECK(berth::atomic_write(tmp.path() / "go.mod", kGoMod).is_ok());
@@ -206,6 +227,64 @@ TEST(detect_refuses_an_ambiguous_stack) {
   // No silent family choice: the message names the markers to disambiguate.
   CHECK(draft.error().ctx().find("ambiguous stack") != std::string::npos);
   CHECK(draft.error().ctx().find("go.mod + package.json") != std::string::npos);
+}
+
+TEST(detect_ambiguity_picks_the_only_runnable_family) {
+  const TempDir tmp;
+  // SearXNG-shaped root: go.mod/package.json are devtools, Python is the app.
+  CHECK(berth::atomic_write(tmp.path() / "go.mod", kGoMod).is_ok());
+  CHECK(berth::atomic_write(tmp.path() / "package.json",
+                            R"({"name":"devtools","scripts":{"clean":"rm -rf x"}})")
+            .is_ok());
+  CHECK(berth::atomic_write(tmp.path() / "requirements.txt", "flask\n").is_ok());
+  CHECK(berth::atomic_write(
+            tmp.path() / "setup.py",
+            "from setuptools import setup\n"
+            "setup(\n"
+            "    name='searxng',\n"
+            "    entry_points={'console_scripts': "
+            "['searxng-run = searx.webapp:run']})\n")
+            .is_ok());
+  CHECK(berth::ensure_dir(tmp.path() / "searx").is_ok());
+  CHECK(berth::atomic_write(tmp.path() / "searx" / "settings.yml",
+                            "server:\n  secret_key: ultrasecretkey\n")
+            .is_ok());
+
+  const auto draft = berth::detect_recipe(request_for(tmp.path()));
+  CHECK(draft.is_ok());
+  CHECK(draft.value().recipe.language == "python");
+  CHECK(draft.value().recipe.start_cmd.find("-m searx.webapp") !=
+        std::string::npos);
+  CHECK(draft.value().recipe.start_cmd.find("SEARXNG_PORT={port}") !=
+        std::string::npos);
+  CHECK(draft.value().recipe.secret_env ==
+        std::vector<std::string>{"SEARXNG_SECRET"});
+  CHECK(berth::validate_recipe(draft.value().recipe).is_ok());
+  bool warned = false;
+  for (const std::string& warning : draft.value().warnings) {
+    if (warning.find("only python has a runnable entry point") !=
+        std::string::npos) {
+      warned = true;
+    }
+  }
+  CHECK(warned);
+}
+
+TEST(detect_refuses_a_genuinely_runnable_ambiguity) {
+  const TempDir tmp;
+  CHECK(berth::atomic_write(tmp.path() / "go.mod", kGoMod).is_ok());
+  CHECK(berth::atomic_write(tmp.path() / "main.go",
+                            "package main\nfunc main() {}\n")
+            .is_ok());
+  CHECK(berth::atomic_write(
+            tmp.path() / "package.json",
+            R"({"name":"web","scripts":{"start":"node ."}})")
+            .is_ok());
+  const auto draft = berth::detect_recipe(request_for(tmp.path()));
+  CHECK(draft.is_err());
+  CHECK(draft.error().ctx().find("ambiguous stack") != std::string::npos);
+  CHECK(draft.error().ctx().find("more than one has a runnable entry point") !=
+        std::string::npos);
 }
 
 TEST(detect_refuses_an_npm_lockfile) {

@@ -229,6 +229,26 @@ TEST(recipes_json_egress_is_optional_and_round_trips) {
   CHECK(restored.value().egress.empty());
 }
 
+TEST(recipes_json_secret_env_is_optional_and_round_trips) {
+  const Recipe plain = good();
+  CHECK(!berth::recipe_to_json(plain).contains("secret_env"));
+
+  Recipe with_secret = good();
+  with_secret.secret_env = {"SEARXNG_SECRET"};
+  const nlohmann::json doc = berth::recipe_to_json(with_secret);
+  CHECK(doc.at("secret_env") == nlohmann::json::array({"SEARXNG_SECRET"}));
+  const auto back = berth::recipe_from_json(doc);
+  CHECK(back.is_ok());
+  CHECK(back.value().secret_env ==
+        std::vector<std::string>{"SEARXNG_SECRET"});
+  CHECK(validate_recipe(back.value()).is_ok());
+
+  with_secret.secret_env = {"not a key"};
+  CHECK(validate_recipe(with_secret).is_err());
+  with_secret.secret_env = {"A", "A"};
+  CHECK(validate_recipe(with_secret).is_err());
+}
+
 TEST(recipes_json_repo_is_a_legacy_alias_for_name) {
   nlohmann::json doc = berth::recipe_to_json(good());
   doc.erase("name");

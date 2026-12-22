@@ -57,6 +57,9 @@ struct Recipe {
   std::string health_path = "/";
   std::uint16_t port = 0;  // 0 = pick a free one at deploy time
   std::vector<std::string> tools;
+  // Environment keys generated once at deploy time and stored 0600 in the
+  // service's EnvironmentFile; never written into the recipe or the unit.
+  std::vector<std::string> secret_env;
   ResourceLimits res;
 
   [[nodiscard]] std::string owner_repo() const { return owner + "/" + name; }

@@ -47,14 +47,15 @@ void cancel_deploy(const std::shared_ptr<Panel>& panel);
 // explicit clear never shows one deploy's output under another's status.
 void clear_deploy_output(Panel& panel);
 
-// The user's own eight values, applied ON TOP of what detection found, through
-// the PURE engine (apply_recipe_edits, which runs validate_recipe). Nothing is
-// stored by this call: it ends with a draft on the review, where s/d keep their
-// own keys. Whether to write is a human decision, with its own key.
+// The user's own eight values are applied ON TOP of what detection found,
+// through the PURE engine (apply_recipe_edits, which runs validate_recipe).
+// An empty field keeps the detected value. `deploy_after_create` hands the
+// draft straight to the store+deploy path (the form's paste-and-forget key);
+// false leaves it on the review, where s/d keep their own keys.
 void start_create_recipe(const std::shared_ptr<Panel>& panel,
                          const berth::Paths& paths,
                          const berth::DraftRequest& request,
-                         const EditFields& fields);
+                         const EditFields& fields, bool deploy_after_create);
 
 // Always stores before deploying, so what deploys is what is on disk.
 void accept_draft(const std::shared_ptr<Panel>& panel,

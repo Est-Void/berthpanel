@@ -18,6 +18,7 @@
 #include "../core/netlog.h"
 #include "../core/state.h"
 #include "../util/fs.h"
+#include "../util/random.h"
 #include "../util/sleep.h"
 #include "../util/strutil.h"
 #include "../util/subprocess.h"
@@ -253,11 +254,54 @@ Result<void> RealDeployOps::build(const Recipe& recipe,
   return {};
 }
 
+namespace {
+
+Result<void> ensure_recipe_secrets(const Paths& paths, const Recipe& recipe) {
+  if (recipe.secret_env.empty()) {
+    return {};
+  }
+  Result<std::vector<std::string>> existing =
+      list_secret_keys(paths, recipe.service_name);
+  if (existing.is_err()) {
+    return with_context(std::move(existing).error(),
+                        "deploy: checking existing secrets");
+  }
+  const std::vector<std::string> keys = std::move(existing).value();
+  std::vector<SecretEntry> generated;
+  for (const std::string& key : recipe.secret_env) {
+    if (std::find(keys.begin(), keys.end(), key) != keys.end()) {
+      continue;
+    }
+    const Result<std::string> secret = random_hex(32);
+    if (secret.is_err()) {
+      return with_context(std::move(secret).error(),
+                          "deploy: generating " + key);
+    }
+    generated.push_back({key, std::move(secret).value()});
+  }
+  if (generated.empty()) {
+    return {};
+  }
+  const Result<std::filesystem::path> written =
+      set_environment_values(paths, recipe.service_name, generated);
+  if (written.is_err()) {
+    return with_context(std::move(written).error(),
+                        "deploy: generating secrets");
+  }
+  return {};
+}
+
+}
+
 Result<std::filesystem::path> RealDeployOps::write_unit_file(
     const Recipe& recipe, const std::filesystem::path& work_dir,
     const std::uint16_t port, const Paths& paths,
     const std::vector<std::string>& after_units,
     const std::vector<std::string>& wants_units) {
+  const Result<void> secrets = ensure_recipe_secrets(paths, recipe);
+  if (secrets.is_err()) {
+    return std::move(secrets).error();
+  }
   std::string binary;
   const Result<std::vector<std::string>> args = resolve_start_argv(
       recipe, work_dir, port, binary, toolbox_bin_dir(paths));

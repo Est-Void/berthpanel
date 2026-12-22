@@ -122,10 +122,13 @@ TEST(recipe_edit_apply_rejects_empty_limits) {
   CHECK(rejected.error().ctx().find("memory_max") != std::string::npos);
 }
 
-TEST(recipe_edit_apply_without_fields_is_an_error) {
-  const auto edited = berth::apply_recipe_edits(go_recipe(), RecipeEdits{});
-  CHECK(edited.is_err());
-  CHECK(edited.error().ctx().find("no fields") != std::string::npos);
+TEST(recipe_edit_apply_without_fields_returns_the_base_unchanged) {
+  const berth::Recipe base = go_recipe();
+  const auto edited = berth::apply_recipe_edits(base, RecipeEdits{});
+  CHECK(edited.is_ok());
+  CHECK(edited.value().start_cmd == base.start_cmd);
+  CHECK(edited.value().port == base.port);
+  CHECK(edited.value().res.tasks_max == base.res.tasks_max);
 }
 
 TEST(recipe_edit_update_persists_the_edit_and_reports_before_after) {

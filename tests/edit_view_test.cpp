@@ -172,19 +172,34 @@ TEST(edit_assembles_recipe_edits_from_the_form) {
   CHECK(edits.value().memory_max.value() == "768M");
   CHECK(edits.value().tasks_max.value() == 400);
   CHECK(edits.value().display_name.value() == "Fixed App");
-  // Every seeded field is set, so the ONE validator sees the whole form.
+  // Empty optional values stay unset: clearing a field keeps the detected one.
   CHECK(edits.value().health_path.has_value());
   CHECK(edits.value().description.has_value());
-  CHECK(edits.value().bind.has_value());
+  CHECK(!edits.value().bind.has_value());
 }
 
-TEST(edit_empty_port_means_free) {
+TEST(edit_empty_fields_do_not_override_the_recipe) {
   tui::EditFields fields = tui::edit_fields_from_recipe(go_recipe());
   fields.port = "";
+  fields.tasks_max = "";
   const berth::Result<berth::RecipeEdits> edits =
       tui::assemble_recipe_edits(fields);
   CHECK(edits.is_ok());
-  CHECK(edits.value().port.value() == 0);
+  CHECK(!edits.value().port.has_value());
+  CHECK(!edits.value().tasks_max.has_value());
+
+  const tui::EditFields empty{};
+  const berth::Result<berth::RecipeEdits> blank =
+      tui::assemble_recipe_edits(empty);
+  CHECK(blank.is_ok());
+  CHECK(!blank.value().start_cmd.has_value());
+  CHECK(!blank.value().bind.has_value());
+  CHECK(!blank.value().health_path.has_value());
+  CHECK(!blank.value().display_name.has_value());
+  CHECK(!blank.value().description.has_value());
+  CHECK(!blank.value().port.has_value());
+  CHECK(!blank.value().memory_max.has_value());
+  CHECK(!blank.value().tasks_max.has_value());
 }
 
 TEST(edit_rejects_a_non_numeric_port_loudly) {
@@ -217,7 +232,8 @@ TEST(edit_rejects_a_non_numeric_tasks_loudly) {
   CHECK(tui::assemble_recipe_edits(fields).is_err());
 
   fields.tasks_max = "";
-  CHECK(tui::assemble_recipe_edits(fields).is_err());
+  CHECK(tui::assemble_recipe_edits(fields).is_ok());
+  CHECK(!tui::assemble_recipe_edits(fields).value().tasks_max.has_value());
 }
 
 TEST(edit_an_invalid_start_cmd_surfaces_the_validator_error) {

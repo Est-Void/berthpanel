@@ -29,7 +29,8 @@ struct RecipeEdits {
   std::optional<std::uint32_t> tasks_max;
 };
 
-// PURE: applies the set fields, then validate_recipe(). No field set is an Err.
+// PURE: applies the set fields, then validate_recipe(). No field set returns
+// base unchanged (the form's "empty = do not override").
 [[nodiscard]] Result<Recipe> apply_recipe_edits(const Recipe& base,
                                                 const RecipeEdits& edits);
 

@@ -110,6 +110,7 @@ struct Panel {
   std::string draft_error;
   bool draft_clash_confirming = false;
   bool draft_pending_deploy = false;
+  bool draft_auto_deploy = false;
 
   // create_field is the insert-mode focus; kUrl on open, kNone after Esc.
   // The values are the view model's EditFields, so two forms cannot disagree.

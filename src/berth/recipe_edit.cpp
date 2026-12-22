@@ -41,7 +41,7 @@ Result<Recipe> apply_recipe_edits(const Recipe& base,
                    edits.description.has_value() || edits.port.has_value() ||
                    edits.memory_max.has_value() || edits.tasks_max.has_value();
   if (!any) {
-    return Error("recipe edit: no fields to apply");
+    return base;
   }
   Recipe edited = base;
   if (edits.start_cmd.has_value())

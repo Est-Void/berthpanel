@@ -120,6 +120,11 @@ Result<PackageJson> read_package_json(const std::filesystem::path& dir) {
   return pkg;
 }
 
+bool node_has_start_script(const std::filesystem::path& dir) {
+  const Result<PackageJson> pkg = read_package_json(dir);
+  return pkg.is_ok() && pkg.value().has_start_script;
+}
+
 // EXPOSE is a hint only: the first well-formed port >= 1024 wins.
 std::uint16_t dockerfile_port_hint(const std::filesystem::path& dir,
                                    std::vector<std::string>* warnings) {
@@ -226,6 +231,191 @@ std::string python_entry_script(const std::filesystem::path& dir) {
   return "main.py";  // the default the wizard tells the user to check
 }
 
+bool go_has_root_source(const std::filesystem::path& dir) {
+  std::error_code ec;
+  std::filesystem::directory_iterator it(dir, ec);
+  const std::filesystem::directory_iterator end;
+  for (; !ec && it != end; it.increment(ec)) {
+    std::error_code file_ec;
+    if (it->is_regular_file(file_ec) && !file_ec &&
+        it->path().extension() == ".go") {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string quoted_value_after(const std::string& line,
+                               const std::size_t equal) {
+  if (equal == std::string::npos || equal + 1 >= line.size()) {
+    return {};
+  }
+  std::string value(trim(std::string_view(line).substr(equal + 1)));
+  if (!value.empty() && (value.front() == '\'' || value.front() == '"')) {
+    const char quote = value.front();
+    value.erase(0, 1);
+    const std::size_t close = value.find(quote);
+    if (close != std::string::npos) {
+      value.resize(close);
+    }
+    return value;
+  }
+  const std::size_t cut = value.find_first_of(",)]");
+  if (cut != std::string::npos) {
+    value.resize(cut);
+  }
+  // An unquoted `#` preceded by whitespace starts a trailing comment;
+  // inside a token ("C#") it does not.
+  const std::size_t hash = value.find(" #");
+  if (hash != std::string::npos) {
+    value.resize(hash);
+  } else if (!value.empty() && value.front() == '#') {
+    value.clear();
+  }
+  return std::string(trim(value));
+}
+
+std::string python_project_name(const std::filesystem::path& dir) {
+  const Result<std::string> setup = read_small(dir / "setup.py");
+  if (setup.is_ok() && !setup.value().empty()) {
+    for (const std::string& raw : split(setup.value(), "\n")) {
+      const std::string line(trim(raw));
+      if (line.rfind("name", 0) != 0) {
+        continue;
+      }
+      const std::size_t equal = line.find('=');
+      if (equal == std::string::npos) {
+        continue;
+      }
+      const std::string value = quoted_value_after(line, equal);
+      if (!value.empty()) {
+        return value;
+      }
+    }
+  }
+  const Result<std::string> pyproject = read_small(dir / "pyproject.toml");
+  if (pyproject.is_ok() && !pyproject.value().empty()) {
+    bool in_project = false;
+    for (const std::string& raw : split(pyproject.value(), "\n")) {
+      const std::string line(trim(raw));
+      if (line == "[project]") {
+        in_project = true;
+        continue;
+      }
+      if (in_project && !line.empty() && line.front() == '[') {
+        break;
+      }
+      if (!in_project || line.rfind("name", 0) != 0) {
+        continue;
+      }
+      const std::size_t equal = line.find('=');
+      const std::string value = quoted_value_after(line, equal);
+      if (!value.empty()) {
+        return value;
+      }
+    }
+  }
+  return {};
+}
+
+std::string python_module_entry(const std::filesystem::path& dir) {
+  const Result<std::string> setup = read_small(dir / "setup.py");
+  if (setup.is_ok() && !setup.value().empty()) {
+    const std::size_t scripts = setup.value().find("console_scripts");
+    if (scripts != std::string::npos) {
+      const std::size_t equal = setup.value().find('=', scripts);
+      if (equal != std::string::npos) {
+        const std::size_t colon = setup.value().find(':', equal);
+        if (colon != std::string::npos) {
+          const std::string raw =
+              setup.value().substr(equal, colon - equal);
+          std::string module = quoted_value_after(raw, 0);
+          module = std::string(trim(std::string_view(module)));
+          if (!module.empty() &&
+              all_chars(module, [](const char c) {
+                return is_alnum(c) || c == '_' || c == '.';
+              })) {
+            return module;
+          }
+        }
+      }
+    }
+  }
+  const Result<std::string> pyproject = read_small(dir / "pyproject.toml");
+  if (pyproject.is_ok() && !pyproject.value().empty()) {
+    bool in_scripts = false;
+    for (const std::string& raw : split(pyproject.value(), "\n")) {
+      const std::string line(trim(raw));
+      if (line == "[project.scripts]" || line == "[tool.poetry.scripts]") {
+        in_scripts = true;
+        continue;
+      }
+      if (in_scripts && !line.empty() && line.front() == '[') {
+        break;
+      }
+      if (!in_scripts) {
+        continue;
+      }
+      const std::size_t equal = line.find('=');
+      if (equal == std::string::npos) {
+        continue;
+      }
+      const std::string value = quoted_value_after(line, equal);
+      const std::size_t colon = value.find(':');
+      if (colon == std::string::npos) {
+        continue;
+      }
+      std::string module(trim(std::string_view(value).substr(0, colon)));
+      if (!module.empty() && all_chars(module, [](const char c) {
+            return is_alnum(c) || c == '_' || c == '.';
+          })) {
+        return module;
+      }
+    }
+  }
+  std::error_code ec;
+  std::filesystem::directory_iterator it(dir, ec);
+  const std::filesystem::directory_iterator end;
+  for (; !ec && it != end; it.increment(ec)) {
+    std::error_code dir_ec;
+    if (!it->is_directory(dir_ec) || dir_ec) {
+      continue;
+    }
+    if (present(it->path() / "__main__.py")) {
+      const std::string name = it->path().filename().string();
+      if (all_chars(name, [](const char c) {
+            return is_alnum(c) || c == '_';
+          })) {
+        return name;
+      }
+    }
+  }
+  return {};
+}
+
+bool python_has_runnable_entry(const std::filesystem::path& dir) {
+  if (present(dir / "main.py") || present(dir / "app.py") ||
+      present(dir / "wsgi.py")) {
+    return true;
+  }
+  return !python_module_entry(dir).empty();
+}
+
+std::string env_prefix_from_project(const std::string& project) {
+  std::string prefix;
+  for (const char c : project) {
+    if (is_alnum(c)) {
+      prefix += is_lower_alpha(c) ? static_cast<char>(c - 'a' + 'A') : c;
+    } else {
+      prefix += '_';
+    }
+  }
+  if (prefix.empty() || !is_env_key_first(prefix.front())) {
+    return {};
+  }
+  return prefix;
+}
+
 std::string detected_from(const DetectRequest& request) {
   return request.owner + "/" + request.name;
 }
@@ -328,8 +518,45 @@ Result<void> detect_python_stack(const DetectRequest& request,
         {"{project}/venv/bin/python", "-m", "pip", "install", "{project}"});
   }
   r.build_steps = std::move(build);
-  r.start_cmd = "{self} {project}/" + python_entry_script(dir) +
-                " --addr 127.0.0.1 --port {port}";
+  const std::string module = python_module_entry(dir);
+  if (!module.empty()) {
+    std::string start = "env PORT={port} HOST=127.0.0.1";
+    const std::string project = python_project_name(dir);
+    const std::string prefix = env_prefix_from_project(project);
+    if (!prefix.empty()) {
+      start += " " + prefix + "_PORT={port} " + prefix +
+               "_BIND_ADDRESS=127.0.0.1 " + prefix + "_HOST=127.0.0.1";
+    }
+    start += " {self} -m " + module;
+    r.start_cmd = std::move(start);
+    const std::string package = module.substr(0, module.find('.'));
+    if (!prefix.empty() && !package.empty()) {
+      const Result<std::string> settings =
+          read_small(dir / package / "settings.yml");
+      const Result<std::string> defaults =
+          read_small(dir / package / "settings_defaults.py");
+      const bool known_default =
+          (settings.is_ok() &&
+           settings.value().find("ultrasecretkey") != std::string::npos) ||
+          (defaults.is_ok() &&
+           defaults.value().find("ultrasecretkey") != std::string::npos);
+      if (known_default) {
+        r.secret_env.push_back(prefix + "_SECRET");
+        warnings.push_back(prefix +
+                           "_SECRET is generated at deploy time because the "
+                           "app rejects its built-in default");
+      }
+    }
+    warnings.push_back(
+        "python entry point from setup/pyproject: start_cmd runs -m " + module +
+        " with PORT/HOST env; verify the app reads them");
+  } else {
+    r.start_cmd = "{self} {project}/" + python_entry_script(dir) +
+                  " --addr 127.0.0.1 --port {port}";
+    warnings.push_back(
+        "no python entry point found; start_cmd assumes " +
+        python_entry_script(dir) + " — verify it");
+  }
   warnings.push_back(
       "python dependencies install inside the sandbox; offline builds need a "
       "prefetch step, which this draft does not add yet");
@@ -401,9 +628,9 @@ Result<RecipeDraft> detect_recipe(const DetectRequest& request) {
   const std::filesystem::path dir = request.dir;
 
   // One stack family per draft: two would mean the heuristic silently picks.
-  const bool go_stack = present(dir / "go.mod");
-  const bool node_stack = present(dir / "package.json");
-  const bool python_stack =
+  bool go_stack = present(dir / "go.mod");
+  bool node_stack = present(dir / "package.json");
+  bool python_stack =
       present(dir / "pyproject.toml") || present(dir / "requirements.txt");
   int families =
       (go_stack ? 1 : 0) + (node_stack ? 1 : 0) + (python_stack ? 1 : 0);
@@ -428,22 +655,57 @@ Result<RecipeDraft> detect_recipe(const DetectRequest& request) {
                  " (looked for go.mod, package.json, pyproject.toml, "
                  "requirements.txt)");
   }
+  std::string ambiguity_note;
   if (families > 1) {
-    std::vector<std::string> markers;
-    if (go_stack)
-      markers.push_back("go.mod");
-    if (node_stack)
-      markers.push_back("package.json");
-    if (python_stack)
-      markers.push_back("pyproject.toml/requirements.txt");
-    return Error("detect: ambiguous stack: " + join(markers, " + ") + " in " +
-                 dir.string() +
-                 "; remove or rename the marker you do not mean");
+    const bool go_runnable = go_stack && go_has_root_source(dir);
+    const bool node_runnable = node_stack && node_has_start_script(dir);
+    const bool python_runnable = python_stack && python_has_runnable_entry(dir);
+    const int runnable =
+        (go_runnable ? 1 : 0) + (node_runnable ? 1 : 0) +
+        (python_runnable ? 1 : 0);
+    if (runnable == 1) {
+      std::vector<std::string> ignored;
+      if (go_stack && !go_runnable) {
+        go_stack = false;
+        ignored.push_back("go.mod");
+      }
+      if (node_stack && !node_runnable) {
+        node_stack = false;
+        ignored.push_back("package.json");
+      }
+      if (python_stack && !python_runnable) {
+        ignored.push_back("pyproject.toml/requirements.txt");
+      }
+      const char* chosen = go_stack ? "go" : (node_stack ? "node" : "python");
+      ambiguity_note = "root also has " + join(ignored, ", ") +
+                       ", but only " + chosen +
+                       " has a runnable entry point; the draft uses " + chosen;
+    } else {
+      std::vector<std::string> markers;
+      if (go_stack)
+        markers.push_back("go.mod");
+      if (node_stack)
+        markers.push_back("package.json");
+      if (python_stack)
+        markers.push_back("pyproject.toml/requirements.txt");
+      const std::string why =
+          runnable == 0
+              ? "none of them has a runnable entry point"
+              : "more than one has a runnable entry point";
+      return Error(
+          "detect: ambiguous stack: " + join(markers, " + ") + " in " +
+          dir.string() + "; " + why +
+          ". berthpanel does not guess — write a manifest (see "
+          "__check-manifest) and add it with __recipe-add.");
+    }
   }
 
   RecipeDraft draft;
   Recipe& r = draft.recipe;
   std::vector<std::string>& warnings = draft.warnings;
+  if (!ambiguity_note.empty()) {
+    warnings.push_back(ambiguity_note);
+  }
   r.owner = request.owner;
   r.name = request.name;
   r.service_name = force_unit_prefix(request.name);

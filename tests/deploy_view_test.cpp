@@ -253,12 +253,12 @@ TEST(create_field_at_matches_the_input_slot_order) {
         tui::CreateField::kTasksMax);
 }
 
-TEST(create_key_hints_promise_a_review_not_a_store) {
+TEST(create_key_hints_promise_a_deploy_not_a_store) {
   // This call writes nothing: a hint saying "stored" here would be a lie (§11).
   const std::vector<tui::KeyHint> idle =
       tui::create_key_hints(tui::CreateField::kNone, false);
   CHECK(hint_contains(idle, "create the recipe"));
-  CHECK(hint_contains(idle, "review"));
+  CHECK(hint_contains(idle, "deploy"));
   CHECK(hint_contains(idle, "nothing was created or stored"));
   CHECK(!hint_contains(idle, "save"));
 

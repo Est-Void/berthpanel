@@ -882,3 +882,33 @@ TEST(deploy_keeps_an_absolute_self_without_consulting_path) {
   CHECK(binary == (tmp.path() / "memos").string());
   CHECK(argv.value().front() == "--addr");
 }
+
+TEST(deploy_generates_declared_secret_env_once) {
+  const TempDir tmp;
+  const berth::Paths p = test_paths(tmp.path());
+  Recipe r = prebuilt_recipe();
+  r.service_name = "berthpanel-secret";
+  r.binary_name = "true";
+  r.start_cmd = "/bin/true --addr 127.0.0.1 --port {port}";
+  r.secret_env = {"SEARXNG_SECRET"};
+
+  berth::RealDeployOps ops;
+  const std::filesystem::path work = tmp.path() / "work";
+  const auto first = ops.write_unit_file(r, work, 8234, p, {}, {});
+  CHECK(first.is_ok());
+
+  const std::filesystem::path secrets =
+      p.secrets_dir / "berthpanel-secret.env";
+  const auto before = berth::read_file(secrets);
+  CHECK(before.is_ok());
+  CHECK(before.value().find("SEARXNG_SECRET=") != std::string::npos);
+  CHECK(before.value().find("ultrasecretkey") == std::string::npos);
+
+  // A redeploy keeps the generated value: rotating it would silently log out
+  // every existing session.
+  const auto second = ops.write_unit_file(r, work, 8234, p, {}, {});
+  CHECK(second.is_ok());
+  const auto after = berth::read_file(secrets);
+  CHECK(after.is_ok());
+  CHECK(after.value() == before.value());
+}

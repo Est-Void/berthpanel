@@ -283,6 +283,22 @@ Result<void> validate_egress(const Recipe& recipe) {
   return {};
 }
 
+Result<void> validate_secret_env(const Recipe& recipe) {
+  for (std::size_t i = 0; i < recipe.secret_env.size(); ++i) {
+    const std::string& key = recipe.secret_env[i];
+    if (key.empty() || !is_env_key_first(key.front()) ||
+        !all_chars(std::string_view(key).substr(1), is_env_key_char)) {
+      return Error("recipe: invalid secret_env key: '" + key + "'");
+    }
+    for (std::size_t j = 0; j < i; ++j) {
+      if (recipe.secret_env[j] == key) {
+        return Error("recipe: duplicate secret_env key: '" + key + "'");
+      }
+    }
+  }
+  return {};
+}
+
 }
 
 Result<void> validate_recipe(const Recipe& recipe) {
@@ -301,6 +317,9 @@ Result<void> validate_recipe(const Recipe& recipe) {
   const Result<void> egress = validate_egress(recipe);
   if (egress.is_err())
     return std::move(egress).error();
+  const Result<void> secrets = validate_secret_env(recipe);
+  if (secrets.is_err())
+    return std::move(secrets).error();
   return validate_bind(recipe, start.value());
 }
 
@@ -361,6 +380,10 @@ Result<Recipe> recipe_from_json(const nlohmann::json& doc) {
   for (const nlohmann::json& tool :
        doc.value("tools", nlohmann::json::array())) {
     r.tools.push_back(tool.get<std::string>());
+  }
+  for (const nlohmann::json& key :
+       doc.value("secret_env", nlohmann::json::array())) {
+    r.secret_env.push_back(key.get<std::string>());
   }
   Result<void> steps = steps_into(r.pre_build, doc, "pre_build");
   if (steps.is_err())
@@ -425,6 +448,9 @@ nlohmann::json recipe_to_json(const Recipe& recipe) {
   }
   if (!recipe.egress.empty()) {
     doc["egress"] = recipe.egress;
+  }
+  if (!recipe.secret_env.empty()) {
+    doc["secret_env"] = recipe.secret_env;
   }
   if (recipe.prebuilt.has_value()) {
     doc["prebuilt"] = {{"url", recipe.prebuilt->url},

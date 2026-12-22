@@ -361,8 +361,8 @@ Element render_deploy_screen(const Panel& panel,
     out.push_back(ftxui::text("NEW SERVICE") | ftxui::bold |
                   ftxui::color(Color::Magenta));
     out.push_back(
-        ftxui::text("  url and ref say where it comes from; the eight fields "
-                    "below are yours — they override what detection guesses") |
+        ftxui::text("  url and ref say where it comes from; empty fields keep "
+                    "what detection found. Enter creates and deploys.") |
         ftxui::dim);
     if (!panel.create_status.empty()) {
       out.push_back(ftxui::text("\xe2\x97\x8f " + panel.create_status) |
@@ -463,11 +463,15 @@ Element render_deploy_screen(const Panel& panel,
     }
   }
   out.push_back(ftxui::separator());
+  const bool deploy_active =
+      panel.deploy_in_flight ||
+      panel.deploy_running.load(std::memory_order_relaxed);
   const std::vector<KeyHint> hints =
-      panel.draft_running || panel.draft_ready
-          ? draft_key_hints(panel.draft_running, panel.draft_ready)
-          : deploy_key_hints(
-                panel.deploy_running.load(std::memory_order_relaxed));
+      deploy_active
+          ? deploy_key_hints(true)
+          : (panel.draft_running || panel.draft_ready
+                 ? draft_key_hints(panel.draft_running, panel.draft_ready)
+                 : deploy_key_hints(false));
   for (const KeyHint& hint : hints) {
     out.push_back(key_hint(hint));
   }
@@ -730,7 +734,8 @@ struct PreparedRecipe {
 void start_create_recipe(const std::shared_ptr<Panel>& panel,
                          const berth::Paths& paths,
                          const berth::DraftRequest& request,
-                         const EditFields& fields) {
+                         const EditFields& fields,
+                         const bool deploy_after_create) {
   {
     std::lock_guard lock(panel->mutex);
     if (panel->create_running || panel->deploy_in_flight) {
@@ -739,6 +744,7 @@ void start_create_recipe(const std::shared_ptr<Panel>& panel,
     panel->create_running = true;
     panel->create_error.clear();
     panel->create_status = "working...";
+    panel->draft_auto_deploy = false;
   }
   const std::shared_ptr<Panel> keep_alive = panel;
   run_on_worker<PreparedRecipe>(
@@ -794,9 +800,11 @@ void start_create_recipe(const std::shared_ptr<Panel>& panel,
         }
         return out;
       },
-      [](Panel& state, berth::Result<PreparedRecipe>&& prepared) {
+      [deploy_after_create](Panel& state,
+                            berth::Result<PreparedRecipe>&& prepared) {
         state.create_running = false;
         state.create_op.reset();
+        state.draft_auto_deploy = false;
         PreparedRecipe value = std::move(prepared).value();
         if (!value.error.empty()) {
           state.create_error = value.error;
@@ -818,7 +826,10 @@ void start_create_recipe(const std::shared_ptr<Panel>& panel,
         state.draft_stored = false;
         state.draft_error.clear();
         state.draft_status =
-            "review it, then s to store or d to store and deploy";
+            deploy_after_create
+                ? "detected — starting the deploy"
+                : "review it, then s to store or d to store and deploy";
+        state.draft_auto_deploy = deploy_after_create;
       });
 }
 
@@ -924,6 +935,7 @@ void accept_draft(const std::shared_ptr<Panel>& panel,
 
 void discard_draft(const std::shared_ptr<Panel>& panel) {
   std::lock_guard lock(panel->mutex);
+  panel->draft_auto_deploy = false;
   panel->draft_ready = false;
   panel->draft_stored = false;
   panel->draft_stored_path.clear();

@@ -354,11 +354,11 @@ std::vector<KeyHint> create_key_hints(const CreateField focus,
   if (focus != CreateField::kNone) {
     return {{"Tab", "next field"},
             {"Shift+Tab", "previous field"},
-            {"Enter", "create the recipe from these fields, then review it"},
+            {"Enter", "create the recipe and deploy it"},
             {"Esc", "leave the fields — the form's own keys work again"}};
   }
   return {{"i", "type a field"},
-          {"Enter", "create the recipe from these fields, then review it"},
+          {"Enter", "create the recipe and deploy it"},
           {"Esc", "close the form — nothing was created or stored"},
           {"q", "quit"}};
 }

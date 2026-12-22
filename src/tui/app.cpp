@@ -133,6 +133,19 @@ class AppComponent final : public ftxui::ComponentBase {
       return true;
     }
 
+    bool auto_deploy = false;
+    {
+      std::lock_guard lock(panel_->mutex);
+      if (panel_->draft_auto_deploy) {
+        panel_->draft_auto_deploy = false;
+        auto_deploy = panel_->draft_ready && !panel_->create_running;
+      }
+    }
+    if (auto_deploy) {
+      accept_draft(panel_, panel_->paths, true, false);
+      return true;
+    }
+
     // Viewport keys, even under a modal: a tall dialog must show its y/n.
     if (event == Event::PageUp || event == Event::PageDown) {
       scroll_content(event == Event::PageDown
@@ -658,6 +671,7 @@ void AppComponent::open_create() {
       return;
     }
     panel_->create_active = true;
+    panel_->draft_auto_deploy = false;
     panel_->create_url.clear();
     panel_->create_ref.clear();
     panel_->create_deploy_port.clear();
@@ -673,6 +687,7 @@ void AppComponent::close_create() {
     std::lock_guard lock(panel_->mutex);
     panel_->create_active = false;
     panel_->create_field = CreateField::kNone;
+    panel_->draft_auto_deploy = false;
   }
   request_render(*panel_);
 }
@@ -689,7 +704,7 @@ void AppComponent::submit_create() {
     request.ref = panel_->create_ref;
     fields = panel_->create;
   }
-  start_create_recipe(panel_, panel_->paths, request, fields);
+  start_create_recipe(panel_, panel_->paths, request, fields, true);
   set_create_field(CreateField::kNone);
 }
 
