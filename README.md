@@ -8,9 +8,10 @@
 
 <div align="center">
   <p>
-    Paste a public GitHub URL, review the draft recipe it detects, fix
-    anything it guessed wrong, and deploy to a hardened systemd <b>user</b>
-    unit. Every deploy gets a sandboxed build and an assigned loopback port.
+    Paste a public GitHub URL. Empty fields keep what detection found, and
+    Enter starts the deploy to a hardened systemd <b>user</b> unit. Fix a
+    wrong guess later with the recipe editor. Every deploy gets a sandboxed
+    build and an assigned loopback port.
     No root, no daemon, allowlisted egress, <code>net.log</code> transparency,
     and journaled cleanup of interrupted deploys.
   </p>
@@ -39,9 +40,9 @@
 ## What it does
 
 - **Bring your own, or start from a small starter set.** Paste a public GitHub
-  URL and let the wizard resolve the pin, clone, detect the stack and draft a
-  recipe you review before anything is stored. A small, frozen starter catalog
-  (Memos, Filebrowser, Gitea, Uptime Kuma) ships alongside it — it is a
+  URL and let the wizard resolve the pin, clone, detect the stack and start the
+  deploy. Empty fields keep what detection found. A small, frozen starter
+  catalog (Memos, Filebrowser, Gitea, Uptime Kuma) ships alongside it — it is a
   convenience, not the product.
 - **Fix a wrong guess.** A detected `start_cmd` is an assumption; correct the
   user recipe with `berthpanel __recipe-edit` or `E` in the panel.
@@ -74,8 +75,10 @@
 </p>
 
 Paste a GitHub URL → the wizard resolves the commit, detects the build, and
-shows a draft → confirm → the panel clones, builds in the sandbox, writes the
-unit and registers the service. The stages stream from `deploy.log`.
+starts the deploy. The panel clones, builds in the sandbox, writes the unit
+and registers the service; the stages stream from `deploy.log`. A detected
+`start_cmd` is still a heuristic — if it is wrong, the panel says the unit is
+not serving and points at the recipe editor.
 
 <div align="center">
   <img
@@ -263,8 +266,10 @@ A user recipe is a JSON manifest. Its fields are `owner`, `name` (a legacy
 `repo` field is accepted), `commit` (a pinned 40-hex SHA), `service_name`,
 `display_name`, `description`, `binary_name`, `bind`, `egress` (`deny-all`;
 empty keeps the current network behavior), `pre_build`/`build_steps`/
-`prefetch_steps` (argv arrays), `start_cmd`, `tools`, `port`, `health_path`,
-and `res.memory_max`/`res.tasks_max`.
+`prefetch_steps` (argv arrays), `start_cmd`, `tools`, `secret_env` (environment
+keys whose random values berthpanel generates once at deploy time and stores in
+the service's 0600 secrets file), `port`, `health_path`, and
+`res.memory_max`/`res.tasks_max`.
 
 Validate one without network access or writes:
 
@@ -295,7 +300,9 @@ berthpanel __check-manifest <file.json> [--json]
   never answer; verify it and correct it with `__recipe-edit` (or `E`).
 - **The builtin catalog is frozen at wave 1** (Memos, Filebrowser, Gitea,
   Uptime Kuma). Add your own project as a user recipe instead.
-- **Single-unit services only.** Multi-process stacks are out of scope for v1.
+- **Nextcloud-class stacks stay out.** Multi-unit stacks ship (the Gitea +
+  Dragonfly pilot, `__deploy-stack`), but a PHP + webserver + cron shape
+  does not fit the user-unit model, and docker-compose recipes are a non-goal.
 - **Uninstall does not purge data.** It stops and unregisters a service but
   leaves its data directory under `~/.local/share/berthpanel` for you to delete.
 
